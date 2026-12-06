@@ -1,7 +1,8 @@
--- SQL Schema untuk tabel "dompet" di Supabase
--- Sesuai materi: https://satalesmana.github.io/blog/supabase/
+-- SQL Schema lengkap untuk UTS-MuhammadIkhsanHabibie + Materi react-native-latihan
+-- Sesuai panduan: https://satalesmana.github.io/blog/supabase/
+-- File migrasi modular tersedia di folder lib/supabase/migrations/
 
--- 1. Create table dompet
+-- 1. Create table dompet (kompatibel dengan mode UTS & migrasi 0001)
 create table if not exists dompet (
   id serial primary key,
   userId text not null,
@@ -13,30 +14,20 @@ create table if not exists dompet (
   created_at timestamptz default now()
 );
 
--- 2. Grant akses select anon (opsional)
 grant select on public.dompet to anon;
-
--- 3. Turn on Row Level Security (RLS)
 alter table "dompet" enable row level security;
 
--- 4. Policy: Anyone can read dompet
 create policy "dompet is public"
-  on dompet
-  for select
-  to anon, authenticated
-  using (true);
+  on dompet for select to anon, authenticated using (true);
 
--- 5. Policy: Authenticated users can insert
 create policy "Authenticated users can submit scores"
-  on dompet
-  for insert
-  to authenticated
-  with check (true);
+  on dompet for insert to authenticated with check (true);
 
--- 6. Policy: Authenticated users can update
 create policy "Authenticated users can update scores"
-  on dompet
-  for update
-  to authenticated
-  using (true)
-  with check (true);
+  on dompet for update to authenticated using (true) with check (true);
+
+-- Catatan: Untuk skema penuh (dompet UUID, tabel transaksi, dan bucket storage 'struk'),
+-- jalankan file SQL berurutan di:
+-- 1) lib/supabase/migrations/0001_create_dompet.sql
+-- 2) lib/supabase/migrations/0002_create_transaksi.sql
+-- 3) lib/supabase/migrations/0003_create_struk_bucket.sql

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  Alert,
   View,
   Text,
   TouchableOpacity,
@@ -20,14 +19,18 @@ import {
   CountryOption,
   CountrySelector,
 } from '../../components/configuration/CountrySelector';
+import { notifyAlert } from '../../lib/alert';
 import {
   supabase,
   isSupabaseConfigured,
   verifyRegisteredUser,
 } from '../../lib/supabase';
+import { useAppDispatch } from '../../store/hooks';
+import { setAuth } from '../../store/slices/authSlice';
 
 export default function SignInScreen() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const [authType, setAuthType] = useState<'email' | 'phone'>('email');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -46,7 +49,7 @@ export default function SignInScreen() {
 
   function showNotification(message: string, type: 'error' | 'success' = 'error') {
     setNotification({ message, type });
-    Alert.alert(type === 'error' ? 'Peringatan' : 'Informasi', message);
+    notifyAlert(type === 'error' ? 'Peringatan' : 'Informasi', message);
   }
 
   async function handleLogin() {
@@ -79,9 +82,11 @@ export default function SignInScreen() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 600));
       const localMatch = await verifyRegisteredUser(identifier, password);
+      let supabaseSession = null;
+      let supabaseUser = null;
 
       if (isSupabaseConfigured && authType === 'email') {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: identifier,
           password: password,
         });
@@ -91,6 +96,8 @@ export default function SignInScreen() {
           setLoading(false);
           return;
         }
+        supabaseSession = data?.session ?? null;
+        supabaseUser = data?.user ?? null;
       } else if (!localMatch) {
         showNotification(
           `${authType === 'email' ? 'Email' : 'Nomor Telepon'} atau Password tidak cocok`,
@@ -99,6 +106,14 @@ export default function SignInScreen() {
         setLoading(false);
         return;
       }
+
+      dispatch(
+        setAuth({
+          user: supabaseUser,
+          session: supabaseSession,
+          localUser: localMatch,
+        })
+      );
 
       router.replace('/');
     } catch {

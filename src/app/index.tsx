@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,12 +8,14 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  RefreshControl,
+  Modal,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { Feather, Ionicons, MaterialCommunityIcons, FontAwesome } from '@expo/vector-icons';
-import { JwtPayload } from '@supabase/supabase-js';
+import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   supabase,
@@ -21,11 +23,17 @@ import {
   clearLocalSessionUser,
   LocalUser,
   DompetItem,
+  TransactionItem,
   insertDompet,
   getDompetList,
-  deleteDompet,
+  getTodayTransaksi,
 } from '../lib/supabase';
+import { getReceiptSignedUrl } from '../lib/receiptStorage';
+import { notifyAlert } from '../lib/alert';
 import { LoadingUI } from '../components/configuration/LoadingUI';
+import { TransactionList } from '../components';
+import { useAppDispatch, useAppSelector } from '../store/hooks';
+import { clearAuth } from '../store/slices/authSlice';
 
 interface CardDesign {
   id: string;
@@ -116,22 +124,33 @@ const WALLET_PRESETS = ['Harian', 'Tabungan', 'Belanja', 'Bisnis', 'Darurat'];
 
 function formatRupiah(value: number): string {
   if (!value || isNaN(value)) return '0';
-  return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return Math.max(0, Math.floor(value))
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function formatTanggalHarian(isoStr: string): string {
+  const d = new Date(isoStr);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `Hari ini, ${hh}:${mm}`;
 }
 
 export default function Index() {
   const router = useRouter();
-  const [claims, setClaims] = useState<JwtPayload | null>(null);
-  const [localUser, setLocalUser] = useState<LocalUser | null>(null);
+  const dispatch = useAppDispatch();
+  const authState = useAppSelector((state) => state.auth);
+  const [localUser, setLocalUser] = useState<LocalUser | null>(authState.localUser);
   const [initializing, setInitializing] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingAction, setLoadingAction] = useState<{
     visible: boolean;
     message: string;
   }>({ visible: false, message: '' });
 
-  // Current view state: 'input' or 'dashboard'
   const [currentView, setCurrentView] = useState<'input' | 'dashboard'>('input');
   const [activeWallet, setActiveWallet] = useState<{
+    id?: string | number;
     name: string;
     balance: number;
     design: CardDesign;
@@ -153,92 +172,120 @@ export default function Index() {
     type: 'error' | 'success';
   } | null>(null);
 
-  // Saved Dompet list from Supabase / Local
   const [savedDompets, setSavedDompets] = useState<DompetItem[]>([]);
+  const [todayTransactions, setTodayTransactions] = useState<TransactionItem[]>([]);
+  const [selectedTx, setSelectedTx] = useState<TransactionItem | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+
+  const currentUserId =
+    authState.user?.id || authState.localUser?.id || localUser?.id || '';
+
+  const loadWalletAndTransactions = useCallback(async (uid: string) => {
+    try {
+      const [{ data }, { data: txList }, savedActiveRaw] = await Promise.all([
+        getDompetList(uid || undefined),
+        getTodayTransaksi(uid || undefined),
+        uid ? AsyncStorage.getItem(`@uts_active_wallet_${uid}`) : Promise.resolve(null),
+      ]);
+
+      const dompetRows = data ?? [];
+      setSavedDompets(dompetRows);
+      setTodayTransactions(txList ?? []);
+
+      if (savedActiveRaw) {
+        const parsed = JSON.parse(savedActiveRaw);
+        const dbMatch = dompetRows.find(
+          (d) =>
+            (parsed.id && String(d.id) === String(parsed.id)) ||
+            d.name.toLowerCase() === String(parsed.name || '').toLowerCase()
+        );
+        const matchedDesign =
+          CARD_DESIGNS.find(
+            (d) =>
+              d.id === parsed.design?.id ||
+              d.bgPrimary === parsed.design?.bgPrimary ||
+              d.id === dbMatch?.cardbackground ||
+              d.bgPrimary === dbMatch?.cardBackground
+          ) || CARD_DESIGNS[0];
+        const matchedAccent =
+          ACCENT_OPTIONS.find(
+            (a) => a.id === parsed.accent?.id || a.textColor === dbMatch?.cardColor
+          ) || ACCENT_OPTIONS[0];
+
+        setActiveWallet({
+          id: dbMatch?.id ?? parsed.id,
+          name: dbMatch?.name || parsed.name || 'Dompet Utama',
+          balance: dbMatch ? Number(dbMatch.balance) || 0 : Number(parsed.balance) || 0,
+          design: matchedDesign,
+          accent: matchedAccent,
+        });
+        setCurrentView('dashboard');
+      } else if (dompetRows.length > 0) {
+        const first = dompetRows[0];
+        const matchedDesign =
+          CARD_DESIGNS.find(
+            (d) => d.bgPrimary === first.cardBackground || d.id === first.cardbackground
+          ) || CARD_DESIGNS[0];
+        const matchedAccent =
+          ACCENT_OPTIONS.find(
+            (a) => a.textColor === first.cardColor || a.dotColor === first.cardcolor
+          ) || ACCENT_OPTIONS[0];
+        setActiveWallet({
+          id: first.id,
+          name: first.name,
+          balance: Number(first.balance) || 0,
+          design: matchedDesign,
+          accent: matchedAccent,
+        });
+        setCurrentView('dashboard');
+      }
+    } catch (err) {
+      console.warn('Error loading dashboard data:', err);
+    }
+  }, []);
 
   useEffect(() => {
-    Promise.all([
-      supabase.auth
-        .getClaims()
-        .then(({ data }) => data?.claims ?? null)
-        .catch(() => null),
-      getLocalSessionUser().catch(() => null),
-    ])
-      .then(async ([supabaseClaims, storedUser]) => {
-        setClaims(supabaseClaims);
+    let isMounted = true;
+    getLocalSessionUser()
+      .then(async (storedUser) => {
+        if (!isMounted) return;
         setLocalUser(storedUser);
-        const currentUserId = (supabaseClaims?.sub as string) || storedUser?.id || '';
-
-        // Check if user already created / saved a wallet previously
-        const savedActive = await AsyncStorage.getItem(`@uts_active_wallet_${currentUserId}`);
-        const { data } = await getDompetList(currentUserId);
-        if (data && data.length > 0) {
-          setSavedDompets(data);
-        }
-
-        if (savedActive) {
-          const parsed = JSON.parse(savedActive);
-          const matchedDesign =
-            CARD_DESIGNS.find((d) => d.id === parsed.design?.id || d.bgPrimary === parsed.design?.bgPrimary) ||
-            CARD_DESIGNS[0];
-          const matchedAccent =
-            ACCENT_OPTIONS.find((a) => a.id === parsed.accent?.id) || ACCENT_OPTIONS[0];
-
-          setActiveWallet({
-            name: parsed.name || 'Dompet Utama',
-            balance: parsed.balance || 0,
-            design: matchedDesign,
-            accent: matchedAccent,
-          });
-          // Langsung kunci ke dashboard utama, tidak bisa kembali ke pilih tema
-          setCurrentView('dashboard');
-        } else if (data && data.length > 0) {
-          // If already has wallet in DB, lock to dashboard
-          const first = data[0];
-          const matchedDesign =
-            CARD_DESIGNS.find((d) => d.bgPrimary === first.cardBackground) || CARD_DESIGNS[0];
-          const matchedAccent =
-            ACCENT_OPTIONS.find((a) => a.textColor === first.cardColor) || ACCENT_OPTIONS[0];
-          setActiveWallet({
-            name: first.name,
-            balance: first.balance,
-            design: matchedDesign,
-            accent: matchedAccent,
-          });
-          setCurrentView('dashboard');
+        const uid = authState.user?.id || storedUser?.id || '';
+        if (uid || authState.isAuthenticated) {
+          await loadWalletAndTransactions(uid);
         }
       })
       .finally(() => {
-        setInitializing(false);
+        if (isMounted) setInitializing(false);
       });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      supabase.auth
-        .getClaims()
-        .then(({ data }) => {
-          setClaims(data?.claims ?? null);
-        })
-        .catch(() => {
-          setClaims(null);
-        });
-    });
-
     return () => {
-      subscription.unsubscribe();
+      isMounted = false;
     };
-  }, []);
+  }, [authState.user?.id, authState.isAuthenticated, loadWalletAndTransactions]);
 
-  if (initializing) {
+  useFocusEffect(
+    useCallback(() => {
+      if (authState.isAuthenticated || localUser) {
+        void loadWalletAndTransactions(currentUserId);
+      }
+    }, [authState.isAuthenticated, localUser, currentUserId, loadWalletAndTransactions])
+  );
+
+  const totalCombinedSaldo = useMemo(() => {
+    if (savedDompets.length === 0) return activeWallet.balance;
+    return savedDompets.reduce((acc, item) => acc + (Number(item.balance) || 0), 0);
+  }, [savedDompets, activeWallet.balance]);
+
+  if (initializing || authState.isLoading) {
     return <LoadingUI visible={true} fullScreen={true} message="Memuat dashboard dompet..." />;
   }
 
-  if (!claims && !localUser) {
+  if (!authState.isAuthenticated && !localUser) {
     return <Redirect href="/(auth)/welcome" />;
   }
 
-  const currentUserId = (claims?.sub as string) || localUser?.id || 'guest-user';
+  const effectiveUserId = currentUserId || 'guest-user';
   const selectedDesign =
     CARD_DESIGNS.find((d) => d.id === selectedDesignId) || CARD_DESIGNS[0];
   const selectedAccent =
@@ -261,73 +308,70 @@ export default function Index() {
         message: 'Nama Dompet wajib diisi!',
         type: 'error',
       });
-      Alert.alert('Peringatan', 'Nama Dompet wajib diisi!');
+      notifyAlert('Peringatan', 'Nama Dompet wajib diisi!');
       return;
     }
 
     setLoadingAction({ visible: true, message: 'Menyimpan dompet ke Supabase...' });
 
+    const { data: inserted } = await insertDompet({
+      userId: effectiveUserId,
+      user_id: effectiveUserId,
+      name: walletName.trim(),
+      balance: balance,
+      cardBackground: selectedDesign.bgPrimary,
+      cardbackground: selectedDesign.id,
+      cardColor: selectedAccent.textColor,
+      cardcolor: selectedAccent.textColor,
+    });
+
     const newWalletData = {
+      id: inserted?.[0]?.id,
       name: walletName.trim(),
       balance: balance,
       design: selectedDesign,
       accent: selectedAccent,
     };
 
-    // Simpan ke Supabase
-    await insertDompet({
-      userId: currentUserId,
-      name: walletName.trim(),
-      balance: balance,
-      cardBackground: selectedDesign.bgPrimary,
-      cardColor: selectedAccent.textColor,
-    });
-
-    // Simpan status aktif ke AsyncStorage agar terkunci di Dashboard
     await AsyncStorage.setItem(
-      `@uts_active_wallet_${currentUserId}`,
+      `@uts_active_wallet_${effectiveUserId}`,
       JSON.stringify(newWalletData)
     );
 
     setActiveWallet(newWalletData);
+    await loadWalletAndTransactions(effectiveUserId);
     setLoadingAction({ visible: false, message: '' });
-
-    // Langsung masuk dan kunci ke Dashboard (tidak bisa kembali ke pilih tema)
     setCurrentView('dashboard');
   }
 
   async function handleCancelOrBack() {
     setLoadingAction({ visible: true, message: 'Keluar dari sesi...' });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 400));
     await clearLocalSessionUser();
     await supabase.auth.signOut().catch(() => {});
     setLocalUser(null);
-    setClaims(null);
+    dispatch(clearAuth());
     setLoadingAction({ visible: false, message: '' });
     router.replace('/(auth)/sign-in');
   }
 
-  async function handleResetWalletTheme() {
-    // Tombol opsional jika user benar-benar ingin buat tema baru dari awal
-    Alert.alert(
-      'Ubah Tema Dompet',
-      'Apakah Anda ingin mengatur ulang tema dompet ini?',
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Ubah Tema',
-          onPress: async () => {
-            await AsyncStorage.removeItem(`@uts_active_wallet_${currentUserId}`);
-            setCurrentView('input');
-          },
-        },
-      ]
-    );
+  async function handleRefreshDashboard() {
+    setRefreshing(true);
+    await loadWalletAndTransactions(effectiveUserId);
+    setRefreshing(false);
+  }
+
+  async function handleOpenTxDetail(tx: TransactionItem) {
+    setSelectedTx(tx);
+    setReceiptPreviewUrl(tx.receipt_local_uri ?? null);
+    if (!tx.receipt_local_uri && tx.receipt_name) {
+      const signed = await getReceiptSignedUrl(tx.receipt_name);
+      if (signed) setReceiptPreviewUrl(signed);
+    }
   }
 
   // ==========================================
-  // VIEW: DASHBOARD DOMPET UTAMA (TERKUNCI)
-  // Tidak ada tombol back ke pilih tema
+  // VIEW: DASHBOARD DOMPET UTAMA (STYLE 27 + FITUR MATERI LENGKAP)
   // ==========================================
   if (currentView === 'dashboard') {
     return (
@@ -336,41 +380,68 @@ export default function Index() {
 
         {/* Top Header Dashboard Resmi */}
         <View className="flex-row items-center justify-between px-5 py-3.5 bg-white border-b border-slate-100">
-          <View className="flex-row items-center">
+          <View className="flex-row items-center flex-1 mr-2">
             <View className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 items-center justify-center mr-2.5">
               <Ionicons name="wallet" size={17} color="#4f46e5" />
             </View>
-            <View>
-              <Text className="text-[16px] font-extrabold text-[#0f172a]">Dashboard Dompet</Text>
-              <Text className="text-[11px] font-semibold text-emerald-600">● Aktif: {activeWallet.name}</Text>
+            <View className="flex-1">
+              <Text numberOfLines={1} className="text-[16px] font-extrabold text-[#0f172a]">
+                Dashboard Dompet
+              </Text>
+              <Text numberOfLines={1} className="text-[11px] font-semibold text-emerald-600">
+                ● Aktif: {activeWallet.name}
+              </Text>
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={handleCancelOrBack}
-            activeOpacity={0.7}
-            className="flex-row items-center bg-red-50 px-3 py-1.5 rounded-lg border border-red-200"
-          >
-            <Feather name="log-out" size={13} color="#dc2626" />
-            <Text className="text-[11.5px] font-bold text-red-600 ml-1">Keluar</Text>
-          </TouchableOpacity>
+          <View className="flex-row items-center gap-2">
+            <TouchableOpacity
+              onPress={() => router.push('/(admin)/home')}
+              activeOpacity={0.7}
+              className="flex-row items-center bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-200"
+            >
+              <Feather name="grid" size={13} color="#4f46e5" />
+              <Text className="text-[11.5px] font-bold text-indigo-700 ml-1">Admin</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push('/(admin)/profile')}
+              activeOpacity={0.7}
+              accessibilityLabel="Profil Saya"
+              className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center border border-slate-200"
+            >
+              <MaterialCommunityIcons name="account-circle" size={19} color="#1e293b" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleCancelOrBack}
+              activeOpacity={0.7}
+              className="flex-row items-center bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200"
+            >
+              <Feather name="log-out" size={13} color="#dc2626" />
+              <Text className="text-[11.5px] font-bold text-red-600 ml-1">Keluar</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefreshDashboard} />
+          }
           contentContainerStyle={{
             paddingHorizontal: 20,
             paddingTop: 20,
-            paddingBottom: 30,
+            paddingBottom: 32,
           }}
           showsVerticalScrollIndicator={false}
         >
-          {/* Kartu Dompet Pilihan User */}
+          {/* Kartu Dompet Pilihan User (Style 27) */}
           <View
             style={{
               backgroundColor: activeWallet.design.bgPrimary,
               borderRadius: 22,
               padding: 24,
-              marginBottom: 20,
+              marginBottom: 14,
               shadowColor: activeWallet.design.bgSecondary,
               shadowOffset: { width: 0, height: 12 },
               shadowOpacity: 0.35,
@@ -483,68 +554,191 @@ export default function Index() {
             </View>
           </View>
 
-          {/* Quick Action Menus */}
+          {/* Info Ringkas Total Saldo Gabungan */}
+          <View className="flex-row items-center justify-between bg-white rounded-2xl px-4 py-3 border border-slate-100 mb-5">
+            <View>
+              <Text className="text-[11px] font-semibold text-slate-500">
+                Total Saldo Tergabung ({Math.max(1, savedDompets.length)} Dompet)
+              </Text>
+              <Text className="text-[15px] font-extrabold text-[#0f172a]">
+                Rp {formatRupiah(totalCombinedSaldo)}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => router.push('/(admin)/dompet')}
+              className="bg-[#eef2ff] px-3 py-1.5 rounded-full border border-indigo-200"
+            >
+              <Text className="text-[11.5px] font-bold text-[#3828D0]">+ Tambah Dompet</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Quick Action Menus (Terhubung ke Form Transaksi, Dompet & Admin) */}
           <View className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 mb-5">
             <Text className="text-[13px] font-bold text-[#1e293b] mb-3">Menu Transaksi Cepat</Text>
             <View className="flex-row items-center justify-around">
               <TouchableOpacity
-                onPress={() => {
-                  setActiveWallet((prev) => ({ ...prev, balance: prev.balance + 100000 }));
-                  Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp 100.000');
-                }}
-                className="items-center"
-              >
-                <View className="w-12 h-12 rounded-2xl bg-indigo-50 items-center justify-center mb-1.5 border border-indigo-100">
-                  <Feather name="plus-circle" size={22} color="#4f46e5" />
-                </View>
-                <Text className="text-[11px] font-semibold text-slate-700">Top Up</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => Alert.alert('Transfer', 'Fitur transfer saldo siap digunakan')}
+                onPress={() => router.push({ pathname: '/transaksi/form', params: { type: 'in' } })}
                 className="items-center"
               >
                 <View className="w-12 h-12 rounded-2xl bg-emerald-50 items-center justify-center mb-1.5 border border-emerald-100">
-                  <Feather name="arrow-up-right" size={22} color="#059669" />
+                  <Feather name="plus-circle" size={22} color="#15803d" />
                 </View>
-                <Text className="text-[11px] font-semibold text-slate-700">Transfer</Text>
+                <Text className="text-[11px] font-semibold text-slate-700">Cash In</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => Alert.alert('Riwayat Transaksi', 'Belum ada transaksi riwayat baru')}
+                onPress={() => router.push({ pathname: '/transaksi/form', params: { type: 'out' } })}
                 className="items-center"
               >
-                <View className="w-12 h-12 rounded-2xl bg-amber-50 items-center justify-center mb-1.5 border border-amber-100">
-                  <Feather name="clock" size={22} color="#d97706" />
+                <View className="w-12 h-12 rounded-2xl bg-rose-50 items-center justify-center mb-1.5 border border-rose-100">
+                  <Feather name="arrow-up-right" size={22} color="#dc2626" />
                 </View>
-                <Text className="text-[11px] font-semibold text-slate-700">Riwayat</Text>
+                <Text className="text-[11px] font-semibold text-slate-700">Cash Out</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => Alert.alert('QRIS Bayar', 'Fitur scan QRIS siap digunakan')}
+                onPress={() => router.push('/(admin)/dompet')}
+                className="items-center"
+              >
+                <View className="w-12 h-12 rounded-2xl bg-indigo-50 items-center justify-center mb-1.5 border border-indigo-100">
+                  <Ionicons name="wallet-outline" size={21} color="#4f46e5" />
+                </View>
+                <Text className="text-[11px] font-semibold text-slate-700">Dompet</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() =>
+                  router.push({ pathname: '/transaksi/form', params: { type: 'out', channel: 'qris' } })
+                }
                 className="items-center"
               >
                 <View className="w-12 h-12 rounded-2xl bg-blue-50 items-center justify-center mb-1.5 border border-blue-100">
                   <MaterialCommunityIcons name="qrcode-scan" size={20} color="#2563eb" />
                 </View>
-                <Text className="text-[11px] font-semibold text-slate-700">Bayar</Text>
+                <Text className="text-[11px] font-semibold text-slate-700">Bayar QRIS</Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Riwayat Transaksi Card */}
+          {/* Transaksi Hari Ini (Sesuai materi React Native Latihan Pak Sata) */}
           <View className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
             <View className="flex-row items-center justify-between mb-3">
-              <Text className="text-[13px] font-bold text-[#1e293b]">Status Dompet</Text>
-              <Text className="text-[11px] text-emerald-600 font-semibold">Tersinkron Supabase</Text>
+              <Text className="text-[14px] font-bold text-[#1e293b]">Transaksi Hari Ini</Text>
+              <View className="flex-row items-center gap-3">
+                <TouchableOpacity
+                  onPress={() => router.push('/transaksi/form')}
+                >
+                  <Text className="text-[12px] font-bold text-[#3828D0]">+ Catat & Struk</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleRefreshDashboard}
+                  className="w-7 h-7 rounded-full bg-indigo-50 items-center justify-center"
+                >
+                  <Feather name="refresh-cw" size={14} color="#3828D0" />
+                </TouchableOpacity>
+              </View>
             </View>
-            <View className="bg-slate-50 rounded-xl p-3 border border-slate-100">
-              <Text className="text-xs text-slate-600">
-                Dompet Anda telah aktif dengan tema <Text className="font-bold text-slate-800">{activeWallet.design.name}</Text>. Semua pencatatan transaksi akan otomatis terhubung ke akun Anda.
-              </Text>
+
+            <View className="gap-2.5">
+              {todayTransactions.length === 0 ? (
+                <View className="bg-slate-50 rounded-xl p-4 border border-slate-100 items-center">
+                  <Text className="text-xs text-slate-600 text-center">
+                    Belum ada transaksi hari ini. Tekan <Text className="font-bold">Cash In</Text> atau{' '}
+                    <Text className="font-bold">Cash Out</Text> untuk mencatat transaksi beserta foto struk.
+                  </Text>
+                </View>
+              ) : (
+                todayTransactions.map((tx) => (
+                  <TransactionList
+                    key={String(tx.id)}
+                    title={tx.note || tx.method || 'Transaksi'}
+                    walletName={tx.dompet?.name || tx.wallet_name || activeWallet.name}
+                    date={formatTanggalHarian(tx.transaction_at)}
+                    amount={Number(tx.amount)}
+                    type={tx.type === 'in' ? 'in' : 'out'}
+                    status="Berhasil"
+                    hasReceipt={Boolean(tx.receipt_name || tx.receipt_local_uri)}
+                    onPress={() => void handleOpenTxDetail(tx)}
+                  />
+                ))
+              )}
             </View>
           </View>
         </ScrollView>
+
+        {/* Modal Detail Transaksi & Pratinjau Struk */}
+        <Modal
+          visible={Boolean(selectedTx)}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setSelectedTx(null)}
+        >
+          <Pressable
+            onPress={() => setSelectedTx(null)}
+            className="flex-1 bg-black/50 items-center justify-center p-6"
+          >
+            <Pressable
+              onPress={() => {}}
+              className="w-full max-w-[360px] bg-white rounded-[24px] p-5"
+            >
+              <View className="flex-row items-center justify-between mb-3">
+                <Text className="text-[16px] font-bold text-[#111827]">Detail Transaksi</Text>
+                <TouchableOpacity onPress={() => setSelectedTx(null)}>
+                  <Feather name="x" size={20} color="#4B5563" />
+                </TouchableOpacity>
+              </View>
+
+              {selectedTx && (
+                <View className="gap-3">
+                  <View className="bg-[#F5F6FA] rounded-2xl p-4 gap-1.5">
+                    <Text className="text-[15px] font-bold text-[#111827]">
+                      {selectedTx.note || selectedTx.method}
+                    </Text>
+                    <Text className="text-[12.5px] text-[#6B7280]">
+                      {selectedTx.method} • {formatTanggalHarian(selectedTx.transaction_at)}
+                    </Text>
+                    <Text
+                      className={`text-[20px] font-extrabold mt-1 ${
+                        selectedTx.type === 'in' ? 'text-[#15803D]' : 'text-[#C81E1E]'
+                      }`}
+                    >
+                      {selectedTx.type === 'in' ? '+' : '-'}Rp{' '}
+                      {Number(selectedTx.amount).toLocaleString('id-ID')}
+                    </Text>
+                  </View>
+
+                  {(receiptPreviewUrl || selectedTx.receipt_name) && (
+                    <View className="bg-[#F2F4FB] rounded-2xl p-3 items-center border border-slate-200">
+                      {receiptPreviewUrl ? (
+                        <Image
+                          source={{ uri: receiptPreviewUrl }}
+                          style={{ width: '100%', height: 220, borderRadius: 12 }}
+                          contentFit="contain"
+                        />
+                      ) : (
+                        <MaterialCommunityIcons
+                          name="receipt-text-check-outline"
+                          size={40}
+                          color="#3828D0"
+                        />
+                      )}
+                      <Text numberOfLines={1} className="text-[12px] text-[#4B5563] mt-2">
+                        {selectedTx.receipt_name || 'Lampiran Struk'}
+                      </Text>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    onPress={() => setSelectedTx(null)}
+                    className="bg-[#2518b8] rounded-full py-3 items-center"
+                  >
+                    <Text className="text-[14px] font-bold text-white">Tutup</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </Pressable>
+          </Pressable>
+        </Modal>
       </SafeAreaView>
     );
   }
@@ -562,13 +756,22 @@ export default function Index() {
           <Text className="text-[17px] font-bold text-[#0f172a]">Atur Dompet & Tema</Text>
         </View>
 
-        <TouchableOpacity
-          onPress={handleCancelOrBack}
-          className="flex-row items-center bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200"
-        >
-          <Feather name="log-out" size={13} color="#dc2626" />
-          <Text className="text-[11px] font-bold text-red-600 ml-1">Keluar</Text>
-        </TouchableOpacity>
+        <View className="flex-row items-center gap-2">
+          <TouchableOpacity
+            onPress={() => router.push('/(admin)/profile')}
+            className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center border border-slate-200"
+          >
+            <MaterialCommunityIcons name="account-circle" size={18} color="#1e293b" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleCancelOrBack}
+            className="flex-row items-center bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200"
+          >
+            <Feather name="log-out" size={13} color="#dc2626" />
+            <Text className="text-[11px] font-bold text-red-600 ml-1">Keluar</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <KeyboardAvoidingView
@@ -757,7 +960,6 @@ export default function Index() {
               />
             </View>
 
-            {/* Preset Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {WALLET_PRESETS.map((preset) => {
                 const isSelected =
@@ -909,7 +1111,7 @@ export default function Index() {
             </View>
           </View>
 
-          {/* Bottom CTA Button: Simpan dan Kunci Masuk Dashboard */}
+          {/* Bottom CTA Button */}
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={handleSaveWallet}

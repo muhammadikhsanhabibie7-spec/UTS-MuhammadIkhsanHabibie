@@ -38,18 +38,39 @@ export interface LocalUser {
 
 export interface DompetItem {
   id?: number | string;
-  userId: string;
+  userId?: string;
+  user_id?: string;
   name: string;
   balance: number;
-  cardBackground: string;
-  cardColor: string;
+  cardBackground?: string;
+  cardbackground?: string;
+  cardColor?: string;
+  cardcolor?: string;
+  is_primary?: boolean;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface TransactionItem {
+  id?: string | number;
+  user_id?: string | null;
+  dompet_id: string | number;
+  wallet_name?: string;
+  type: 'in' | 'out';
+  amount: number;
+  method: string;
+  note?: string | null;
+  transaction_at: string;
+  receipt_name?: string | null;
+  receipt_local_uri?: string | null;
+  dompet?: { name?: string } | null;
+  created_at?: string;
 }
 
 const REGISTERED_USERS_KEY = '@uts_registered_users';
 const CURRENT_SESSION_KEY = '@uts_current_user';
 const LOCAL_DOMPET_KEY = '@uts_dompet_items';
+const LOCAL_TRANSAKSI_KEY = '@uts_transaksi_items';
 
 export async function saveRegisteredUser(user: Omit<LocalUser, 'id'>): Promise<LocalUser> {
   const normalizedEmail = user.email.trim().toLowerCase();
@@ -106,29 +127,72 @@ export async function clearLocalSessionUser(): Promise<void> {
   await AsyncStorage.removeItem(CURRENT_SESSION_KEY);
 }
 
+function normalizeDompet(row: any): DompetItem {
+  return {
+    id: row.id,
+    userId: row.userId ?? row.user_id ?? '',
+    user_id: row.user_id ?? row.userId ?? '',
+    name: row.name || 'Dompet Utama',
+    balance: Number(row.balance) || 0,
+    cardBackground: row.cardBackground ?? row.cardbackground ?? 'indigo',
+    cardbackground: row.cardbackground ?? row.cardBackground ?? 'indigo',
+    cardColor: row.cardColor ?? row.cardcolor ?? '#FFFFFF',
+    cardcolor: row.cardcolor ?? row.cardColor ?? '#FFFFFF',
+    is_primary: Boolean(row.is_primary),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
 // ==========================================
 // CRUD Dompet Helpers (Supabase + Local fallback)
 // Sesuai panduan: https://satalesmana.github.io/blog/supabase/
 // ==========================================
 
 export async function insertDompet(item: DompetItem): Promise<{ data: DompetItem[] | null; error: any }> {
+  const ownerId = item.user_id || item.userId || '';
+  const bg = item.cardbackground || item.cardBackground || 'indigo';
+  const color = item.cardcolor || item.cardColor || '#FFFFFF';
+
   if (isSupabaseConfigured) {
     try {
+      // Coba format snake_case (skema migrasi Pak Sata 0001) terlebih dahulu bila ownerId UUID valid
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ownerId);
+      if (isUuid) {
+        const { data: snakeData, error: snakeErr } = await supabase
+          .from('dompet')
+          .insert([
+            {
+              user_id: ownerId,
+              name: item.name,
+              balance: item.balance,
+              cardbackground: bg,
+              cardcolor: color,
+            },
+          ])
+          .select();
+
+        if (!snakeErr && snakeData) {
+          return { data: snakeData.map(normalizeDompet), error: null };
+        }
+      }
+
+      // Fallback format camelCase (schema.sql UTS)
       const { data, error } = await supabase
         .from('dompet')
         .insert([
           {
-            userId: item.userId,
+            userId: ownerId,
             name: item.name,
             balance: item.balance,
-            cardBackground: item.cardBackground,
-            cardColor: item.cardColor,
+            cardBackground: bg,
+            cardColor: color,
           },
         ])
         .select();
 
       if (!error && data) {
-        return { data: data as DompetItem[], error: null };
+        return { data: data.map(normalizeDompet), error: null };
       }
       console.warn('Supabase insert dompet error, falling back to local storage:', error);
     } catch (err) {
@@ -139,27 +203,39 @@ export async function insertDompet(item: DompetItem): Promise<{ data: DompetItem
   // Local fallback storage
   const raw = await AsyncStorage.getItem(LOCAL_DOMPET_KEY);
   const list: DompetItem[] = raw ? JSON.parse(raw) : [];
-  const newItem: DompetItem = {
+  const newItem: DompetItem = normalizeDompet({
     ...item,
-    id: Date.now(),
+    userId: ownerId,
+    user_id: ownerId,
+    cardBackground: bg,
+    cardbackground: bg,
+    cardColor: color,
+    cardcolor: color,
+    id: `local-${Date.now()}`,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-  };
+  });
   list.unshift(newItem);
   await AsyncStorage.setItem(LOCAL_DOMPET_KEY, JSON.stringify(list));
   return { data: [newItem], error: null };
 }
 
 export async function getDompetList(userId?: string): Promise<{ data: DompetItem[] | null; error: any }> {
+  const remoteRows: DompetItem[] = [];
+
   if (isSupabaseConfigured) {
     try {
-      let query = supabase.from('dompet').select().order('balance', { ascending: false });
-      if (userId) {
-        query = query.eq('userId', userId);
-      }
-      const { data, error } = await query;
-      if (!error && data) {
-        return { data: data as DompetItem[], error: null };
+      const { data: allData, error } = await supabase
+        .from('dompet')
+        .select('*')
+        .order('balance', { ascending: false });
+
+      if (!error && Array.isArray(allData)) {
+        const normalized = allData.map(normalizeDompet);
+        const filtered = userId
+          ? normalized.filter((d) => !d.userId || d.userId === userId || d.user_id === userId)
+          : normalized;
+        remoteRows.push(...filtered);
       }
     } catch (err) {
       console.warn('Supabase get dompet error, fallback to local:', err);
@@ -167,17 +243,69 @@ export async function getDompetList(userId?: string): Promise<{ data: DompetItem
   }
 
   const raw = await AsyncStorage.getItem(LOCAL_DOMPET_KEY);
+  const localList: DompetItem[] = raw ? JSON.parse(raw).map(normalizeDompet) : [];
+  const filteredLocal = userId
+    ? localList.filter((i) => i.userId === userId || i.user_id === userId)
+    : localList;
+
+  const seenIds = new Set(remoteRows.map((d) => String(d.id)));
+  const merged = [...remoteRows, ...filteredLocal.filter((l) => !seenIds.has(String(l.id)))];
+  merged.sort((a, b) => b.balance - a.balance);
+  return { data: merged, error: null };
+}
+
+export async function updateDompetBalance(
+  id: number | string,
+  newBalance: number,
+  userId?: string
+): Promise<{ error: any }> {
+  const safeBalance = Math.max(0, Math.floor(newBalance));
+  const idStr = String(id);
+  const isLocalId = idStr.startsWith('local-') || idStr.startsWith('default-');
+
+  if (isSupabaseConfigured && !isLocalId) {
+    try {
+      const queryId = /^\d+$/.test(idStr) ? Number(idStr) : idStr;
+      await supabase.from('dompet').update({ balance: safeBalance }).eq('id', queryId);
+    } catch (err) {
+      console.warn('Supabase update saldo fallback:', err);
+    }
+  }
+
+  const raw = await AsyncStorage.getItem(LOCAL_DOMPET_KEY);
   const list: DompetItem[] = raw ? JSON.parse(raw) : [];
-  const filtered = userId ? list.filter((i) => i.userId === userId) : list;
-  filtered.sort((a, b) => b.balance - a.balance);
-  return { data: filtered, error: null };
+  const updated = list.map((item) =>
+    String(item.id) === idStr
+      ? { ...item, balance: safeBalance, updated_at: new Date().toISOString() }
+      : item
+  );
+  await AsyncStorage.setItem(LOCAL_DOMPET_KEY, JSON.stringify(updated));
+
+  if (userId) {
+    try {
+      const activeKey = `@uts_active_wallet_${userId}`;
+      const activeRaw = await AsyncStorage.getItem(activeKey);
+      if (activeRaw) {
+        const parsed = JSON.parse(activeRaw);
+        if (!parsed.id || String(parsed.id) === idStr) {
+          parsed.balance = safeBalance;
+          await AsyncStorage.setItem(activeKey, JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // ignore local active cache sync issue
+    }
+  }
+
+  return { error: null };
 }
 
 export async function deleteDompet(id: number | string): Promise<{ error: any }> {
-  if (isSupabaseConfigured) {
+  const idStr = String(id);
+  if (isSupabaseConfigured && !idStr.startsWith('local-')) {
     try {
-      const { error } = await supabase.from('dompet').delete().eq('id', id);
-      if (!error) return { error: null };
+      const queryId = /^\d+$/.test(idStr) ? Number(idStr) : idStr;
+      await supabase.from('dompet').delete().eq('id', queryId);
     } catch (err) {
       console.warn('Supabase delete error:', err);
     }
@@ -185,9 +313,120 @@ export async function deleteDompet(id: number | string): Promise<{ error: any }>
 
   const raw = await AsyncStorage.getItem(LOCAL_DOMPET_KEY);
   let list: DompetItem[] = raw ? JSON.parse(raw) : [];
-  list = list.filter((i) => String(i.id) !== String(id));
+  list = list.filter((i) => String(i.id) !== idStr);
   await AsyncStorage.setItem(LOCAL_DOMPET_KEY, JSON.stringify(list));
   return { error: null };
+}
+
+// ==========================================
+// CRUD Transaksi Helpers (Supabase + Local fallback)
+// ==========================================
+
+export async function insertTransaksi(
+  tx: TransactionItem
+): Promise<{ data: TransactionItem | null; syncedRemote: boolean; error: any }> {
+  let syncedRemote = false;
+  let savedRow: TransactionItem | null = null;
+  const dompetIdStr = String(tx.dompet_id);
+  const isRemoteDompet = !dompetIdStr.startsWith('local-') && !dompetIdStr.startsWith('default-');
+  const isUuidUser = Boolean(
+    tx.user_id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tx.user_id)
+  );
+
+  if (isSupabaseConfigured && isRemoteDompet && isUuidUser) {
+    try {
+      const dompetIdVal = /^\d+$/.test(dompetIdStr) ? Number(dompetIdStr) : dompetIdStr;
+      const { data, error } = await supabase
+        .from('transaksi')
+        .insert([
+          {
+            user_id: tx.user_id,
+            dompet_id: dompetIdVal,
+            type: tx.type,
+            amount: tx.amount,
+            method: tx.method,
+            note: tx.note ?? null,
+            transaction_at: tx.transaction_at,
+            receipt_name: tx.receipt_name ?? null,
+          },
+        ])
+        .select()
+        .single();
+
+      if (!error && data) {
+        syncedRemote = true;
+        savedRow = {
+          ...data,
+          wallet_name: tx.wallet_name,
+          receipt_local_uri: tx.receipt_local_uri ?? null,
+        };
+      } else if (error) {
+        console.warn('Supabase insert transaksi fallback lokal:', error.message);
+      }
+    } catch (err) {
+      console.warn('Supabase insert transaksi exception, fallback lokal:', err);
+    }
+  }
+
+  const localRecord: TransactionItem = savedRow ?? {
+    ...tx,
+    id: `tx-${Date.now()}`,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!syncedRemote) {
+    const raw = await AsyncStorage.getItem(LOCAL_TRANSAKSI_KEY);
+    const list: TransactionItem[] = raw ? JSON.parse(raw) : [];
+    list.unshift(localRecord);
+    await AsyncStorage.setItem(LOCAL_TRANSAKSI_KEY, JSON.stringify(list));
+  }
+
+  return { data: localRecord, syncedRemote, error: null };
+}
+
+export async function getTodayTransaksi(
+  userId?: string | null
+): Promise<{ data: TransactionItem[]; error: any }> {
+  const now = new Date();
+  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const remoteList: TransactionItem[] = [];
+
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('transaksi')
+        .select('*, dompet(name)')
+        .gte('transaction_at', startOfDay.toISOString())
+        .order('transaction_at', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        remoteList.push(
+          ...(userId
+            ? data.filter((t: any) => !t.user_id || t.user_id === userId)
+            : data)
+        );
+      }
+    } catch (err) {
+      console.warn('Supabase get transaksi fallback lokal:', err);
+    }
+  }
+
+  const raw = await AsyncStorage.getItem(LOCAL_TRANSAKSI_KEY);
+  const localAll: TransactionItem[] = raw ? JSON.parse(raw) : [];
+  const startMs = startOfDay.getTime();
+  const localToday = localAll.filter((t) => {
+    const tMs = new Date(t.transaction_at).getTime();
+    const matchesUser = !userId || !t.user_id || t.user_id === userId;
+    return matchesUser && !Number.isNaN(tMs) && tMs >= startMs;
+  });
+
+  const seen = new Set(remoteList.map((r) => String(r.id)));
+  const merged = [...remoteList, ...localToday.filter((l) => !seen.has(String(l.id)))];
+  merged.sort(
+    (a, b) => new Date(b.transaction_at).getTime() - new Date(a.transaction_at).getTime()
+  );
+
+  return { data: merged, error: null };
 }
 
 // Tells Supabase Auth to continuously refresh the session automatically
