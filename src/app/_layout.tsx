@@ -4,6 +4,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
 import { TouchableOpacity } from 'react-native';
 import { Provider } from 'react-redux';
+import { MobilePhoneShell } from '../components/web/MobilePhoneShell';
 import { getLocalSessionUser, supabase } from '../lib/supabase';
 import { store } from '../store';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
@@ -141,7 +142,9 @@ function RootNavigation() {
 export default function Layout() {
   return (
     <Provider store={store}>
-      <RootNavigation />
+      <MobilePhoneShell>
+        <RootNavigation />
+      </MobilePhoneShell>
     </Provider>
   );
 }
