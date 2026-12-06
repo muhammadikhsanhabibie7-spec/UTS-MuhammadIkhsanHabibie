@@ -2,12 +2,19 @@ import '../global.css';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
-import { ActivityIndicator, TouchableOpacity, View } from 'react-native';
+import { TouchableOpacity } from 'react-native';
 import { Provider } from 'react-redux';
 import { getLocalSessionUser, supabase } from '../lib/supabase';
 import { store } from '../store';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { clearAuth, setAuth } from '../store/slices/authSlice';
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
 
 function RootNavigation() {
   const dispatch = useAppDispatch();
@@ -18,13 +25,21 @@ function RootNavigation() {
   useEffect(() => {
     let isMounted = true;
 
-    Promise.all([
-      supabase.auth
-        .getSession()
-        .then(({ data }) => data.session)
-        .catch(() => null),
-      getLocalSessionUser().catch(() => null),
-    ]).then(([session, localUser]) => {
+    const initAuth = async () => {
+      const localUser = await getLocalSessionUser().catch(() => null);
+      if (isMounted && localUser) {
+        dispatch(setAuth({ localUser }));
+      }
+
+      const session = await raceWithTimeout(
+        supabase.auth
+          .getSession()
+          .then(({ data }) => data?.session ?? null)
+          .catch(() => null),
+        1500,
+        null
+      );
+
       if (!isMounted) return;
       if (session || localUser) {
         dispatch(
@@ -37,24 +52,29 @@ function RootNavigation() {
       } else {
         dispatch(clearAuth());
       }
-    });
+    };
+
+    void initAuth();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      const localUser = await getLocalSessionUser().catch(() => null);
-      if (!isMounted) return;
-      if (session || localUser) {
-        dispatch(
-          setAuth({
-            user: session?.user ?? null,
-            session: session ?? null,
-            localUser,
-          })
-        );
-      } else {
-        dispatch(clearAuth());
-      }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      void getLocalSessionUser()
+        .catch(() => null)
+        .then((localUser) => {
+          if (!isMounted) return;
+          if (session || localUser) {
+            dispatch(
+              setAuth({
+                user: session?.user ?? null,
+                session: session ?? null,
+                localUser,
+              })
+            );
+          } else {
+            dispatch(clearAuth());
+          }
+        });
     });
 
     return () => {
@@ -70,14 +90,6 @@ function RootNavigation() {
       router.replace('/(auth)/sign-in');
     }
   }, [isAuthenticated, isLoading, segments, router]);
-
-  if (isLoading) {
-    return (
-      <View className="flex-1 bg-white justify-center items-center">
-        <ActivityIndicator size="large" color="#1F41BB" />
-      </View>
-    );
-  }
 
   return (
     <Stack screenOptions={{ headerShown: false }}>

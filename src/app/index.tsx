@@ -277,7 +277,7 @@ export default function Index() {
     return savedDompets.reduce((acc, item) => acc + (Number(item.balance) || 0), 0);
   }, [savedDompets, activeWallet.balance]);
 
-  if (initializing || authState.isLoading) {
+  if (initializing) {
     return <LoadingUI visible={true} fullScreen={true} message="Memuat dashboard dompet..." />;
   }
 

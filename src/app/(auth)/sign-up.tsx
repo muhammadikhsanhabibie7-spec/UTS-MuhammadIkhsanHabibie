@@ -102,11 +102,14 @@ export default function SignUpScreen() {
         });
 
         if (error) {
-          showNotification(error.message, 'error');
-          setLoading(false);
-          return;
-        }
-        if (!session) {
+          const isNetworkErr = /failed to fetch|network|timeout/i.test(error.message || '');
+          if (!isNetworkErr) {
+            showNotification(error.message, 'error');
+            setLoading(false);
+            return;
+          }
+          showNotification('Pendaftaran lokal berhasil! Silakan login.', 'success');
+        } else if (!session) {
           showNotification('Pendaftaran berhasil! Silakan login.', 'success');
         }
       } else {
