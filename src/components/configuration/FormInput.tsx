@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { View, Text, TextInput, TextInputProps, TouchableOpacity } from 'react-native';
+import {
+  Platform,
+  Text,
+  TextInput,
+  TextInputProps,
+  type TextStyle,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { FontAwesome } from '@expo/vector-icons';
 
 interface FormInputProps extends TextInputProps {
@@ -18,17 +26,22 @@ export function FormInput({
   value,
   onFocus,
   onBlur,
+  style,
   ...props
 }: FormInputProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const hasValue = Boolean(value && String(value).trim().length > 0);
+  const webFlexInputStyle: TextStyle | undefined =
+    Platform.OS === 'web'
+      ? ({ width: 0, minWidth: 0, outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+      : undefined;
 
   return (
     <View className="mb-4">
       {label ? <Text className="text-gray-500 text-xs mb-1 ml-1 font-medium">{label}</Text> : null}
       <View
-        className={`bg-gray-50 border rounded-xl px-4 py-3 flex-row items-center justify-between ${
+        className={`bg-gray-50 border rounded-xl px-4 py-3 flex-row items-center justify-between overflow-hidden ${
           isFocused
             ? 'border-primary bg-white'
             : hasValue
@@ -36,9 +49,10 @@ export function FormInput({
               : 'border-gray-200'
         }`}
       >
-        {prefix ? <View className="flex-row items-center mr-2">{prefix}</View> : null}
+        {prefix ? <View className="flex-row items-center mr-2 shrink-0">{prefix}</View> : null}
         <TextInput
           className="flex-1 text-black p-0 m-0 text-sm"
+          style={[{ minWidth: 0 }, webFlexInputStyle, style]}
           placeholderTextColor="#9ca3af"
           secureTextEntry={isPassword ? !showPassword : secureTextEntry}
           value={value}

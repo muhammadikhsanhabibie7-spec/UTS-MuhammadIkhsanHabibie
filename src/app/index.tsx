@@ -4,6 +4,7 @@ import {
   View,
   Text,
   TextInput,
+  type TextStyle,
   TouchableOpacity,
   ScrollView,
   KeyboardAvoidingView,
@@ -946,7 +947,7 @@ export default function Index() {
               <Text className="text-[11px] text-[#64748b]">Wajib diisi</Text>
             </View>
 
-            <View className="flex-row items-center bg-[#f8fafc] border border-[#f1f5f9] rounded-xl px-3.5 py-2.5 mb-2.5">
+            <View className="flex-row items-center bg-[#f8fafc] border border-[#f1f5f9] rounded-xl px-3.5 py-2.5 mb-2.5 overflow-hidden">
               <Ionicons name="wallet-outline" size={18} color="#475569" />
               <TextInput
                 value={walletName}
@@ -957,6 +958,12 @@ export default function Index() {
                 placeholder="Dompet Utama"
                 placeholderTextColor="#94a3b8"
                 className="flex-1 ml-2.5 text-[14px] font-medium text-[#1e293b] py-0.5"
+                style={[
+                  { minWidth: 0 },
+                  Platform.OS === 'web'
+                    ? ({ width: 0, minWidth: 0, outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+                    : null,
+                ]}
               />
             </View>
 
@@ -995,8 +1002,8 @@ export default function Index() {
               <Text className="text-[11px] font-semibold text-[#15803d]">Bebas Biaya Admin</Text>
             </View>
 
-            <View className="flex-row items-center bg-[#f8fafc] border border-[#f1f5f9] rounded-xl px-4 py-2.5">
-              <Text className="text-[15px] font-bold text-[#1e293b] mr-2">Rp</Text>
+            <View className="flex-row items-center bg-[#f8fafc] border border-[#f1f5f9] rounded-xl px-4 py-2.5 overflow-hidden">
+              <Text className="text-[15px] font-bold text-[#1e293b] mr-2 shrink-0">Rp</Text>
               <TextInput
                 value={formatRupiah(balance)}
                 onChangeText={handleBalanceTextChange}
@@ -1004,6 +1011,12 @@ export default function Index() {
                 placeholder="0"
                 placeholderTextColor="#94a3b8"
                 className="flex-1 text-[22px] font-extrabold text-[#0f172a] py-0.5"
+                style={[
+                  { minWidth: 0 },
+                  Platform.OS === 'web'
+                    ? ({ width: 0, minWidth: 0, outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+                    : null,
+                ]}
               />
             </View>
 

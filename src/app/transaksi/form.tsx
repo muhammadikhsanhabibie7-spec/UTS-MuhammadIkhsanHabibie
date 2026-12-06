@@ -29,6 +29,7 @@ import {
     StyleSheet,
     Text,
     TextInput,
+    type TextStyle,
     TouchableOpacity,
     View,
 } from 'react-native';
@@ -118,6 +119,13 @@ export default function TransaksiFormScreen() {
     const [note, setNote] = useState<string>('');
     const [receipt, setReceipt] = useState<ReceiptAttachment | null>(null);
     const [pickingReceipt, setPickingReceipt] = useState(false);
+    const [amountFocused, setAmountFocused] = useState(false);
+    const [noteFocused, setNoteFocused] = useState(false);
+
+    const webFlexInputStyle: TextStyle | undefined =
+        Platform.OS === 'web'
+            ? ({ width: 0, minWidth: 0, outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+            : undefined;
 
     const [loading, setLoading] = useState(false);
     const [walletModalVisible, setWalletModalVisible] = useState(false);
@@ -517,16 +525,29 @@ export default function TransaksiFormScreen() {
                             </View>
                         </View>
 
-                        <View className="mt-3 bg-[#F2F4FB] rounded-[16px] px-4 py-3.5 flex-row items-center">
-                            <Text className="text-[24px] font-bold text-[#64748B] mr-2.5">Rp</Text>
+                        <View className="mt-3 bg-[#F2F4FB] rounded-[16px] px-4 py-3 flex-row items-center overflow-hidden">
+                            <Text className="text-[24px] font-bold text-[#64748B] mr-2.5 shrink-0">Rp</Text>
                             <TextInput
                                 value={formattedAmount}
                                 onChangeText={handleAmountChange}
+                                onFocus={() => setAmountFocused(true)}
+                                onBlur={() => setAmountFocused(false)}
                                 placeholder="0"
                                 placeholderTextColor="#94A3B8"
                                 keyboardType="number-pad"
                                 returnKeyType="done"
-                                className="flex-1 text-[30px] font-extrabold text-[#111827] p-0"
+                                className="flex-1 text-[30px] font-extrabold text-[#111827] px-2.5 py-0.5 rounded-[10px]"
+                                style={[
+                                    {
+                                        minWidth: 0,
+                                        borderWidth: 1.5,
+                                        borderColor: amountFocused ? '#D97706' : 'transparent',
+                                        backgroundColor: amountFocused
+                                            ? 'rgba(255, 255, 255, 0.65)'
+                                            : 'transparent',
+                                    },
+                                    webFlexInputStyle,
+                                ]}
                                 accessibilityLabel="Nominal transaksi"
                             />
                             <TouchableOpacity
@@ -534,7 +555,7 @@ export default function TransaksiFormScreen() {
                                 onLongPress={handleClearAmount}
                                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                                 accessibilityLabel="Hapus angka nominal"
-                                className="ml-2 p-1"
+                                className="ml-2 p-1 shrink-0"
                             >
                                 <Feather
                                     name="delete"
@@ -599,15 +620,28 @@ export default function TransaksiFormScreen() {
                         <Text className="text-[14px] font-semibold text-[#111827] mb-3">
                             Catatan Transaksi
                         </Text>
-                        <View className="bg-[#F2F4FB] rounded-[14px] px-3.5 py-3 flex-row items-center gap-2.5">
+                        <View className="bg-[#F2F4FB] rounded-[14px] px-3.5 py-2.5 flex-row items-center gap-2 overflow-hidden">
                             <MaterialCommunityIcons name="playlist-edit" size={20} color="#4B5563" />
                             <TextInput
                                 value={note}
                                 onChangeText={setNote}
+                                onFocus={() => setNoteFocused(true)}
+                                onBlur={() => setNoteFocused(false)}
                                 placeholder="Belanja bulanan supermarket"
                                 placeholderTextColor="#6B7280"
                                 returnKeyType="done"
-                                className="flex-1 text-[14px] text-[#111827] p-0"
+                                className="flex-1 text-[14px] text-[#111827] px-2 py-1 rounded-[8px]"
+                                style={[
+                                    {
+                                        minWidth: 0,
+                                        borderWidth: 1.5,
+                                        borderColor: noteFocused ? '#D97706' : 'transparent',
+                                        backgroundColor: noteFocused
+                                            ? 'rgba(255, 255, 255, 0.65)'
+                                            : 'transparent',
+                                    },
+                                    webFlexInputStyle,
+                                ]}
                                 accessibilityLabel="Catatan transaksi"
                             />
                             {note.length > 0 && (
