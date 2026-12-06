@@ -245,10 +245,10 @@ function WebPhoneShellImpl({ children }: MobilePhoneShellProps) {
         preview: meta.isPassword ? '•'.repeat(Math.min(el.value.length, 16)) : el.value,
       });
 
-      // Wait briefly for the keyboard layout resize, then ensure the active input is visible.
+      // Wait briefly for the keyboard layout resize, then ensure the active input stays visible vertically.
       window.setTimeout(() => {
         try {
-          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
         } catch {
           // Ignore scrollIntoView errors on detached elements.
         }
@@ -440,26 +440,10 @@ function WebPhoneShellImpl({ children }: MobilePhoneShellProps) {
     ensureActiveInput();
   }, [ensureActiveInput, focusedEl, handleHideKeyboard, keyboardPref]);
 
-  if (!showPhoneFrame) {
-    return (
-      <>
-        {children}
-        {isPhoneViewportEligible && (
-          <button
-            type="button"
-            onClick={() => setShellModeEnabled(true)}
-            style={floatingRestoreBtnStyle}
-            title="Kembali ke Tampilan HP & Keyboard Virtual"
-          >
-            <span>📱 Mode HP</span>
-          </button>
-        )}
-      </>
-    );
-  }
-
   const isKeyboardVisible =
-    keyboardPref !== 'hidden' && (keyboardPref === 'always' || focusedEl !== null);
+    showPhoneFrame &&
+    keyboardPref !== 'hidden' &&
+    (keyboardPref === 'always' || focusedEl !== null);
 
   const renderKeyButton = (
     id: string,
@@ -692,106 +676,126 @@ function WebPhoneShellImpl({ children }: MobilePhoneShellProps) {
   ) : null;
 
   return (
-    <div style={deskStageStyle}>
+    <div style={showPhoneFrame ? deskStageStyle : fullscreenStageStyle}>
       {/* Compact Top Desk Controls */}
-      <div style={topToolbarStyle}>
-        <div style={toolbarBadgeStyle}>
-          <span style={{ fontSize: 13 }}>📱</span>
-          <span>Simulasi HP Interaktif</span>
-        </div>
-
-        <div style={toolbarButtonsGroupStyle}>
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleManualKeyboardToggle}
-            style={{
-              ...toolbarActionBtnStyle,
-              backgroundColor: isKeyboardVisible ? '#2563eb' : 'rgba(255,255,255,0.12)',
-              color: '#ffffff',
-            }}
-          >
-            {isKeyboardVisible ? '⌨ Tutup Keyboard HP' : '⌨ Buka Keyboard HP'}
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setKeyboardPref((prev) => (prev === 'hidden' ? 'auto' : 'hidden'))}
-            style={{
-              ...toolbarActionBtnStyle,
-              backgroundColor:
-                keyboardPref === 'hidden' ? '#f59e0b' : 'rgba(255,255,255,0.08)',
-              color: keyboardPref === 'hidden' ? '#0f172a' : '#e2e8f0',
-            }}
-            title="Aktifkan/matikan pop-up keyboard HP otomatis saat klik kolom input"
-          >
-            {keyboardPref === 'hidden' ? 'Auto Keyboard: Mati' : 'Auto Keyboard: Aktif'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShellModeEnabled(false)}
-            style={toolbarActionBtnStyle}
-            title="Perluas tampilan ke Layar Penuh PC"
-          >
-            ⛶ Layar Penuh
-          </button>
-        </div>
-      </div>
-
-      {/* Smartphone Hardware Frame */}
-      <div style={phoneBezelStyle}>
-        {/* Phone Top Status Bar + Dynamic Notch */}
-        <div style={phoneStatusBarStyle}>
-          <span style={statusTimeStyle}>{clockText}</span>
-
-          <div style={phoneNotchPillStyle}>
-            <div style={phoneSpeakerSlotStyle} />
-            <div style={phoneCameraDotStyle} />
+      {showPhoneFrame ? (
+        <div style={topToolbarStyle}>
+          <div style={toolbarBadgeStyle}>
+            <span style={{ fontSize: 13 }}>📱</span>
+            <span>Simulasi HP Interaktif</span>
           </div>
 
-          <div style={statusIconsGroupStyle}>
-            <span style={{ fontSize: 10, fontWeight: 700, color: '#0f172a' }}>5G</span>
-            <svg width="14" height="11" viewBox="0 0 14 11" aria-hidden="true">
-              <rect x="0" y="7" width="2.4" height="4" rx="0.6" fill="#0f172a" />
-              <rect x="3.5" y="5" width="2.4" height="6" rx="0.6" fill="#0f172a" />
-              <rect x="7" y="3" width="2.4" height="8" rx="0.6" fill="#0f172a" />
-              <rect x="10.5" y="1" width="2.4" height="10" rx="0.6" fill="#0f172a" />
-            </svg>
-            <svg width="20" height="11" viewBox="0 0 20 11" aria-hidden="true">
-              <rect
-                x="0.7"
-                y="1.2"
-                width="16"
-                height="8.6"
-                rx="2.2"
-                fill="none"
-                stroke="#0f172a"
-                strokeWidth="1.2"
-              />
-              <rect x="2.2" y="2.7" width="11.5" height="5.6" rx="1" fill="#16a34a" />
-              <rect x="17.5" y="3.8" width="1.6" height="3.4" rx="0.7" fill="#0f172a" />
-            </svg>
+          <div style={toolbarButtonsGroupStyle}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleManualKeyboardToggle}
+              style={{
+                ...toolbarActionBtnStyle,
+                backgroundColor: isKeyboardVisible ? '#2563eb' : 'rgba(255,255,255,0.12)',
+                color: '#ffffff',
+              }}
+            >
+              {isKeyboardVisible ? '⌨ Tutup Keyboard HP' : '⌨ Buka Keyboard HP'}
+            </button>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setKeyboardPref((prev) => (prev === 'hidden' ? 'auto' : 'hidden'))}
+              style={{
+                ...toolbarActionBtnStyle,
+                backgroundColor:
+                  keyboardPref === 'hidden' ? '#f59e0b' : 'rgba(255,255,255,0.08)',
+                color: keyboardPref === 'hidden' ? '#0f172a' : '#e2e8f0',
+              }}
+              title="Aktifkan/matikan pop-up keyboard HP otomatis saat klik kolom input"
+            >
+              {keyboardPref === 'hidden' ? 'Auto Keyboard: Mati' : 'Auto Keyboard: Aktif'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShellModeEnabled(false)}
+              style={toolbarActionBtnStyle}
+              title="Perluas tampilan ke Layar Penuh PC"
+            >
+              ⛶ Layar Penuh
+            </button>
           </div>
         </div>
+      ) : null}
+
+      {/* Smartphone Hardware Frame (stays structurally constant so children never remount) */}
+      <div style={showPhoneFrame ? phoneBezelStyle : fullscreenFrameStyle}>
+        {showPhoneFrame ? (
+          <div style={phoneStatusBarStyle}>
+            <span style={statusTimeStyle}>{clockText}</span>
+
+            <div style={phoneNotchPillStyle}>
+              <div style={phoneSpeakerSlotStyle} />
+              <div style={phoneCameraDotStyle} />
+            </div>
+
+            <div style={statusIconsGroupStyle}>
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#0f172a' }}>5G</span>
+              <svg width="14" height="11" viewBox="0 0 14 11" aria-hidden="true">
+                <rect x="0" y="7" width="2.4" height="4" rx="0.6" fill="#0f172a" />
+                <rect x="3.5" y="5" width="2.4" height="6" rx="0.6" fill="#0f172a" />
+                <rect x="7" y="3" width="2.4" height="8" rx="0.6" fill="#0f172a" />
+                <rect x="10.5" y="1" width="2.4" height="10" rx="0.6" fill="#0f172a" />
+              </svg>
+              <svg width="20" height="11" viewBox="0 0 20 11" aria-hidden="true">
+                <rect
+                  x="0.7"
+                  y="1.2"
+                  width="16"
+                  height="8.6"
+                  rx="2.2"
+                  fill="none"
+                  stroke="#0f172a"
+                  strokeWidth="1.2"
+                />
+                <rect x="2.2" y="2.7" width="11.5" height="5.6" rx="1" fill="#16a34a" />
+                <rect x="17.5" y="3.8" width="1.6" height="3.4" rx="0.7" fill="#0f172a" />
+              </svg>
+            </div>
+          </div>
+        ) : null}
 
         {/* App Viewport (shrinks cleanly like Android adjustResize when keyboard opens) */}
-        <div ref={phoneBodyRef} style={phoneAppViewportStyle}>
+        <div
+          ref={phoneBodyRef}
+          style={showPhoneFrame ? phoneAppViewportStyle : fullscreenViewportStyle}
+        >
           {children}
         </div>
 
         {/* Docked Keyboard inside Phone Screen */}
-        {!isPortalInput && keyboardElement}
+        {showPhoneFrame && !isPortalInput ? keyboardElement : null}
 
         {/* Bottom Phone Gesture Navigation Bar */}
-        <div style={phoneHomeIndicatorBarStyle}>
-          <div style={phoneHomeIndicatorPillStyle} />
-        </div>
+        {showPhoneFrame ? (
+          <div style={phoneHomeIndicatorBarStyle}>
+            <div style={phoneHomeIndicatorPillStyle} />
+          </div>
+        ) : null}
       </div>
 
       {/* Floating Keyboard if a full-screen Modal portal input is focused */}
-      {isPortalInput && keyboardElement}
+      {showPhoneFrame && isPortalInput ? keyboardElement : null}
+
+      {/* Floating Restore Button while in PC Fullscreen Mode */}
+      {!showPhoneFrame && isPhoneViewportEligible ? (
+        <button
+          type="button"
+          onClick={() => setShellModeEnabled(true)}
+          style={floatingRestoreBtnStyle}
+          title="Kembali ke Tampilan HP & Keyboard Virtual"
+        >
+          <span>📱 Mode HP</span>
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1137,4 +1141,32 @@ const floatingRestoreBtnStyle: CSSProperties = {
   fontWeight: 700,
   boxShadow: '0 8px 24px rgba(15, 23, 42, 0.35)',
   cursor: 'pointer',
+};
+
+const fullscreenStageStyle: CSSProperties = {
+  width: '100vw',
+  height: '100dvh',
+  backgroundColor: '#f8fafc',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+};
+
+const fullscreenFrameStyle: CSSProperties = {
+  flex: 1,
+  minHeight: 0,
+  width: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+};
+
+const fullscreenViewportStyle: CSSProperties = {
+  flex: 1,
+  minHeight: 0,
+  width: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  position: 'relative',
 };
